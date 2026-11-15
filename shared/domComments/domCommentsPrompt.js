@@ -6,6 +6,8 @@
  *
  * NOTE: funcs/元素dom/dom_comment_picker.js keeps an inline copy because
  * executeScript-injected scripts cannot import ES modules. Keep both in sync.
+ * The picker also builds batch prompts (multi-element aggregate) inline —
+ * same manual-sync contract applies.
  *
  * @module shared/domComments/domCommentsPrompt
  */
