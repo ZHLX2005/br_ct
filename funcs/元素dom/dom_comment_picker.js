@@ -74,6 +74,16 @@
     // 区域间距标尺配色：绿=垂直间距，蓝=水平间距；重叠不画线、走侧栏/面板文字
     const RULER_COLORS = { vertical: '#198754', horizontal: '#0d6efd' };
 
+    // 拾取/预览高亮强调色（与水平标尺同蓝）；锁定/活动区域用深色 + 外发光
+    const ACCENT = RULER_COLORS.horizontal;
+
+    // 计算样式色块：仅这几个属性渲染色块，且值须通过白名单（防 style 属性注入）
+    const COLOR_KEYS = new Set(['color', 'background-color', 'border-top-color']);
+    const CSS_COLOR_RE = /^(#[0-9a-f]{3,8}|(rgb|rgba|hsl|hsla|lab|lch|oklab|oklch|color)\([^;{}"']*\))$/i;
+
+    // Dock 圆片位置记忆键（localStorage，按站点存；存储不可用时退化为不记忆）
+    const DOCK_POS_KEY = '__dcp_dock_pos';
+
     // 批量模式下单元素 HTML 截断上限（比单人模式 2500 收紧）
     const BATCH_HTML_LIMIT = 1500;
 
@@ -86,7 +96,7 @@
 
         #__dcp-proto-root button {
             font-family: inherit;
-            transition: background-color .12s ease, border-color .12s ease, color .12s ease;
+            transition: background-color .12s ease, border-color .12s ease, color .12s ease, transform .12s ease;
         }
         /* 浅色按钮 hover（深色 dcp-dark / 评价 dcp-verdict 各有专属规则） */
         #__dcp-proto-root button[data-act]:not(.dcp-dark):not(.dcp-verdict):hover:not(:disabled) {
@@ -105,25 +115,28 @@
             border-color: #adb5bd !important;
             color: #212529 !important;
         }
-        #dcp-dock:hover { background: #343a40 !important; }
+        /* Dock 圆片 */
+        #dcp-dock { transition: background-color .12s ease, transform .12s ease, box-shadow .12s ease; }
+        #dcp-dock:hover {
+            background: #343a40 !important;
+            transform: translateY(-1px);
+            box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25) !important;
+        }
+        #dcp-dock:active { transform: translateY(0); }
 
-        /* 键位提示 chips */
-        #__dcp-proto-root .dcp-kbd {
-            display: inline-block;
-            min-width: 17px;
-            text-align: center;
-            padding: 1px 5px;
-            border: 1px solid #adb5bd;
-            border-bottom-width: 2px;
-            border-radius: 4px;
-            background: #f1f3f5;
-            color: #343a40;
-            font: 600 10px/1.5 Consolas, monospace;
-            margin: 0 2px;
-            vertical-align: baseline;
+        /* 键盘可达性 */
+        #__dcp-proto-root button:focus-visible,
+        #__dcp-proto-root textarea:focus-visible {
+            outline: 2px solid #495057;
+            outline-offset: 1px;
         }
 
-        /* 输入焦点态 */
+        /* 输入占位符弱化 + 焦点态 */
+        #__dcp-proto-root textarea::placeholder { color: #adb5bd; }
+
+        /* CSS 选择器盒（点击复制） */
+        #__dcp-proto-root #dcp-css:hover { background: #dee2e6 !important; }
+        #__dcp-proto-root #dcp-css:active { background: #ced4da !important; }
         #__dcp-proto-root #dcp-comment-input:focus,
         #__dcp-proto-root textarea[data-ecid]:focus {
             border-color: #adb5bd !important;
@@ -132,13 +145,44 @@
 
         /* 行 hover */
         #__dcp-proto-root div[data-uid]:hover { background: #f8f9fa !important; }
-        #__dcp-proto-root #dcp-region-list > div:hover { background: #f1f3f5 !important; }
+        #__dcp-proto-root #dcp-region-list > div[data-act="region"]:hover {
+            background: #f1f3f5 !important;
+            border-color: #adb5bd !important;
+        }
+        #__dcp-proto-root div[data-act="row"]:hover { border-color: #adb5bd !important; }
 
         /* 浮层/面板出现动效 */
         #__dcp-proto-root .dcp-surface { animation: dcp-pop .16s ease-out; }
         @keyframes dcp-pop {
             from { opacity: 0; transform: translateY(6px); }
             to { opacity: 1; transform: translateY(0); }
+        }
+
+        /* 顶部提示（自带 translateX 居中，动效保留该分量） */
+        .dcp-toast-pop { animation: dcp-toast-in .18s ease-out; }
+        @keyframes dcp-toast-in {
+            from { opacity: 0; transform: translate(-50%, -8px); }
+            to { opacity: 1; transform: translate(-50%, 0); }
+        }
+
+        /* 计算样式行（点击复制） */
+        #__dcp-proto-root #dcp-styles [data-act="copy-style"]:hover { background: #f1f3f5; }
+        #__dcp-proto-root #dcp-styles summary { list-style-position: inside; }
+
+        /* 面板行操作：平时淡化，hover 行时显形；内联编辑展开时常亮 */
+        #__dcp-proto-root .dcp-row-actions { opacity: 0.35; transition: opacity .12s ease; }
+        #__dcp-proto-root div[data-uid]:hover .dcp-row-actions,
+        #__dcp-proto-root .dcp-row-actions.dcp-on { opacity: 1; }
+
+        /* 窄屏（视口 ≤640px）：三栏堆叠为单列，侧栏改用下分隔线 */
+        @media (max-width: 640px) {
+            #__dcp-proto-root .dcp-grid { grid-template-columns: 1fr !important; }
+            #__dcp-proto-root #dcp-sidebar {
+                border-right: none !important;
+                padding-right: 0 !important;
+                border-bottom: 1px solid #e9ecef;
+                padding-bottom: 10px;
+            }
         }
     `;
 
@@ -423,16 +467,6 @@
         return Object.freeze(result);
     }
 
-    /** 分组格式化（浮层右栏样式区） */
-    function formatStyles(styles) {
-        const lines = [];
-        for (const [group, props] of Object.entries(styles)) {
-            lines.push(`〔${group}〕`);
-            for (const [k, v] of Object.entries(props)) lines.push(`  ${k}: ${v}`);
-        }
-        return lines.join('\n');
-    }
-
     /** 面包屑祖先链：body 之下 → el（自顶向下，含自身；跳过工具根） */
     function crumbChain(el, toolRoot) {
         const chain = [];
@@ -444,7 +478,7 @@
         return chain;
     }
 
-    const snap = { shortTag, generateSelectors, collectStyles, take: takeSnapshot, formatStyles, crumbChain };
+    const snap = { shortTag, generateSelectors, collectStyles, take: takeSnapshot, crumbChain };
 
     // =========================================================
     // === 提示词与间距几何（纯函数：输入条目数组，输出文本）===
@@ -487,11 +521,11 @@
         const r1 = entryA.el.getBoundingClientRect();
         const r2 = entryB.el.getBoundingClientRect();
         let v, h;
-        if (r1.bottom <= r2.top) v = `↕ ${fmt(r2.top - r1.bottom)}`;
-        else if (r2.bottom <= r1.top) v = `↕ ${fmt(r1.top - r2.bottom)}`;
+        if (r1.bottom <= r2.top) v = `↕ ${fmt(r2.top - r1.bottom)}px`;
+        else if (r2.bottom <= r1.top) v = `↕ ${fmt(r1.top - r2.bottom)}px`;
         else v = '↕ 重叠';
-        if (r1.right <= r2.left) h = `↔ ${fmt(r2.left - r1.right)}`;
-        else if (r2.right <= r1.left) h = `↔ ${fmt(r1.left - r2.right)}`;
+        if (r1.right <= r2.left) h = `↔ ${fmt(r2.left - r1.right)}px`;
+        else if (r2.right <= r1.left) h = `↔ ${fmt(r1.left - r2.right)}px`;
         else h = '↔ 交叠';
         return `${v} ${h}`;
     }
@@ -523,7 +557,25 @@
         return `- 元素 ${idxA} → 元素 ${idxB}：${parts.join('；')}`;
     }
 
-    /** 汇总间距描述：手动点选对优先，相邻对自动补齐（entries 为 Map 顺序） */
+    /** 按 DOM 文档顺序排条目（失效元素无法比较位置，保持原相对顺序排在末尾） */
+    function domOrdered(entries) {
+        const live = entries.filter(e => e.el && e.el.isConnected);
+        const dead = entries.filter(e => !(e.el && e.el.isConnected));
+        live.sort((a, b) => {
+            if (a.el === b.el) return 0;
+            const rel = a.el.compareDocumentPosition(b.el);
+            if (rel & Node.DOCUMENT_POSITION_FOLLOWING) return -1;
+            if (rel & Node.DOCUMENT_POSITION_PRECEDING) return 1;
+            return 0;
+        });
+        return live.concat(dead);
+    }
+
+    /**
+     * 汇总间距描述：手动点选对优先，其余由「DOM 文档顺序相邻对」自动补齐。
+     * 自动对按文档顺序而非拾取顺序——拾取顺序相邻 ≠ 空间相邻（先点底部再点顶部时无意义）。
+     * 编号仍用拾取序号（与 UI 角标一致），描述里写明是哪两个元素。
+     */
     function collectSpacingLines(entries, spacingNotes) {
         const lines = [];
         const seen = new Set();
@@ -531,18 +583,39 @@
             lines.push(line);
             seen.add(key);
         }
-        for (let i = 0; i < entries.length - 1; i++) {
-            const key = `${i + 1}-${i + 2}`;
+        const ordered = domOrdered(entries);
+        for (let i = 0; i < ordered.length - 1; i++) {
+            const ia = entries.indexOf(ordered[i]) + 1;
+            const ib = entries.indexOf(ordered[i + 1]) + 1;
+            const key = `${Math.min(ia, ib)}-${Math.max(ia, ib)}`;
             if (seen.has(key)) continue;
-            const line = spacingLine(entries[i], i + 1, entries[i + 1], i + 2);
+            const line = spacingLine(ordered[i], ia, ordered[i + 1], ib);
             if (line) lines.push(line);
         }
         return lines;
     }
 
+    /** 只保留起始标签（属性值里可能含 >，按引号配对扫描到真正的标签结束） */
+    function openTagOnly(html) {
+        let quote = '';
+        for (let i = 0; i < html.length; i++) {
+            const ch = html[i];
+            if (quote) {
+                if (ch === quote) quote = '';
+            } else if (ch === '"' || ch === "'") {
+                quote = ch;
+            } else if (ch === '>') {
+                return html.slice(0, i + 1);
+            }
+        }
+        return truncate(html, 200);
+    }
+
     /**
      * 批量聚合提示词：页面信息共享段只出现一次；元素按编号列出；
      * ≥2 元素时追加「元素间关系」（嵌套包含 + 间距几何计算）。
+     * 去噪：被其他条目包含的元素只输出开标签（内容已在祖先条目里）；
+     *      未写评价/评论的条目压缩为「仅定位」（不带路径与 HTML）。
      */
     function buildBatchPrompt(entries, spacingNotes) {
         const n = entries.length;
@@ -555,6 +628,27 @@
         if (first.title) lines.push(`- 页面标题: ${first.title}`);
         lines.push('');
 
+        // 嵌套：childIdx → 包含它的条目 idx；htmlOwner 沿包含链上溯到输出完整 HTML 的祖先
+        const nestedIn = new Map();
+        for (let i = 0; i < n; i++) {
+            for (let j = 0; j < n; j++) {
+                if (i === j) continue;
+                const a = entries[i].el, b = entries[j].el;
+                if (a && b && a.contains(b) && !nestedIn.has(j)) nestedIn.set(j, i);
+            }
+        }
+        const htmlOwner = (idx) => {
+            let r = idx;
+            while (nestedIn.has(r)) r = nestedIn.get(r);
+            return r;
+        };
+        /** 条目 idx 的 HTML 是否已在别的条目里完整输出（祖先条目存在且非「仅定位」） */
+        const hasOwnerHtml = (idx) => {
+            if (!nestedIn.has(idx)) return false;
+            const owner = entries[htmlOwner(idx)];
+            return !!(owner.verdict || owner.comment);
+        };
+
         lines.push('### 2. 元素列表');
         entries.forEach((entry, i) => {
             const info = entry.snapshot;
@@ -562,6 +656,11 @@
             lines.push('');
             lines.push(`#### 元素 ${idx}/${n}: <${info.tag}>`);
             lines.push(`- CSS 选择器: ${info.selectors.css}`);
+            if (!entry.verdict && !entry.comment) {
+                // 仅定位条目（⇧+单击加入但没写内容）：不带路径与 HTML，避免噪声
+                lines.push('- 评价/评论: 未填写（仅定位）');
+                return;
+            }
             lines.push(`- JS 路径: ${info.selectors.jsPath}`);
             lines.push(`- XPath: ${info.selectors.xpath}`);
             lines.push(`- 完整 XPath: ${info.selectors.fullXPath}`);
@@ -569,7 +668,12 @@
             lines.push(`- 评价: ${verdictLabel}`);
             lines.push(`- 评论: ${entry.comment || '（无补充评论）'}`);
             lines.push('```html');
-            lines.push(truncate(info.html, BATCH_HTML_LIMIT));
+            if (hasOwnerHtml(i)) {
+                lines.push(openTagOnly(info.html));
+                lines.push(`<!-- 内容见元素 ${htmlOwner(i) + 1} 的 HTML -->`);
+            } else {
+                lines.push(truncate(info.html, BATCH_HTML_LIMIT));
+            }
             lines.push('```');
         });
         lines.push('');
@@ -581,8 +685,8 @@
             for (let i = 0; i < n; i++) {
                 for (let j = i + 1; j < n; j++) {
                     const a = entries[i].el, b = entries[j].el;
-                    if (a && b && a.contains(b)) lines.push(`- 元素 ${i + 1} 包含 元素 ${j + 1}（元素 ${j + 1} 的 HTML 已含于元素 ${i + 1}）`);
-                    else if (a && b && b.contains(a)) lines.push(`- 元素 ${j + 1} 包含 元素 ${i + 1}（元素 ${i + 1} 的 HTML 已含于元素 ${j + 1}）`);
+                    if (a && b && a.contains(b)) lines.push(`- 元素 ${i + 1} 包含 元素 ${j + 1}（嵌套）`);
+                    else if (a && b && b.contains(a)) lines.push(`- 元素 ${j + 1} 包含 元素 ${i + 1}（嵌套）`);
                 }
             }
             const spacing = collectSpacingLines(entries, spacingNotes);
@@ -841,24 +945,38 @@
             return el('div', { pointerEvents: 'none' });
         }
 
-        /** 瞬时 toast：2.5s 淡出、3s 移除 */
-        show(text) {
-            const toast = el('div', {
+        /** 置顶：把提示容器挪到工具根末尾（同 z-index 下后挂载者在上，避免被浮层/面板盖住） */
+        _raise() { this.root.appendChild(this.node); }
+
+        /** 顶部横幅基底（toast 与常驻条共用） */
+        _banner(text, fontSize, padding) {
+            const b = el('div', {
                 position: 'fixed',
                 top: '20px',
                 left: '50%',
                 transform: 'translateX(-50%)',
-                background: '#212529',
+                background: 'rgba(33, 37, 41, 0.96)',
                 color: '#f8f9fa',
-                fontSize: '13px',
-                padding: '10px 18px',
-                borderRadius: '8px',
+                fontSize,
+                padding,
+                borderRadius: '10px',
                 zIndex: '2147483647',
                 fontFamily: "'Segoe UI', system-ui, -apple-system, sans-serif",
-                boxShadow: '0 4px 16px rgba(0, 0, 0, 0.2)',
+                boxShadow: '0 8px 24px rgba(0, 0, 0, 0.28)',
                 transition: 'opacity 0.4s ease',
-                pointerEvents: 'none'
+                pointerEvents: 'none',
+                maxWidth: 'calc(100vw - 32px)',
+                textAlign: 'center',
+                lineHeight: '1.5'
             }, text);
+            b.className = 'dcp-toast-pop';
+            return b;
+        }
+
+        /** 瞬时 toast：2.5s 淡出、3s 移除 */
+        show(text) {
+            this._raise();
+            const toast = this._banner(text, '13px', '10px 18px');
             this.node.appendChild(toast);
             setTimeout(() => { toast.style.opacity = '0'; }, 2500);
             setTimeout(() => { toast.remove(); }, 3000);
@@ -867,21 +985,8 @@
         /** 常驻横幅（连选态提示条）：重复调用只更新文本 */
         showSticky(text) {
             if (!this.sticky) {
-                this.sticky = el('div', {
-                    position: 'fixed',
-                    top: '20px',
-                    left: '50%',
-                    transform: 'translateX(-50%)',
-                    background: '#212529',
-                    color: '#f8f9fa',
-                    fontSize: '12px',
-                    padding: '8px 16px',
-                    borderRadius: '8px',
-                    zIndex: '2147483647',
-                    fontFamily: "'Segoe UI', system-ui, -apple-system, sans-serif",
-                    boxShadow: '0 4px 16px rgba(0, 0, 0, 0.2)',
-                    pointerEvents: 'none'
-                });
+                this._raise();
+                this.sticky = this._banner('', '12px', '8px 16px');
                 this.node.appendChild(this.sticky);
             }
             this.sticky.textContent = text;
@@ -908,10 +1013,12 @@
     class OverlayView extends View {
         build() {
             const node = el('div', { pointerEvents: 'none' });
+            // 强调色与标尺的水平色一致；hover 蓝色 / 锁定深色 + 外发光，在灰白页面上也能一眼分辨
             this.hoverOverlay = el('div', {
                 position: 'absolute',
-                border: '2px solid #6c757d',
-                background: 'rgba(108, 117, 125, 0.2)',
+                border: `2px solid ${ACCENT}`,
+                background: 'rgba(13, 110, 253, 0.12)',
+                boxShadow: '0 0 0 3px rgba(13, 110, 253, 0.18)',
                 pointerEvents: 'none',
                 zIndex: '2147483645',
                 transition: 'all 0.12s ease-in-out',
@@ -919,8 +1026,8 @@
             });
             this.previewOverlay = el('div', {
                 position: 'absolute',
-                border: '2px dashed #adb5bd',
-                background: 'rgba(173, 181, 189, 0.15)',
+                border: `2px dashed ${ACCENT}`,
+                background: 'rgba(13, 110, 253, 0.10)',
                 pointerEvents: 'none',
                 zIndex: '2147483645',
                 display: 'none'
@@ -964,10 +1071,11 @@
 
         hideTooltip() { this.tooltip.style.display = 'none'; }
 
-        /** 拾取灰 ↔ 锁定深 的视觉切换 */
+        /** 拾取蓝 ↔ 锁定深（加粗 + 外发光）的视觉切换 */
         setLocked(on) {
-            this.hoverOverlay.style.border = on ? '3px solid #495057' : '2px solid #6c757d';
-            this.hoverOverlay.style.background = on ? 'rgba(73, 80, 87, 0.25)' : 'rgba(108, 117, 125, 0.2)';
+            this.hoverOverlay.style.border = on ? '3px solid #212529' : `2px solid ${ACCENT}`;
+            this.hoverOverlay.style.background = on ? 'rgba(33, 37, 41, 0.14)' : 'rgba(13, 110, 253, 0.12)';
+            this.hoverOverlay.style.boxShadow = on ? '0 0 0 4px rgba(33, 37, 41, 0.22)' : '0 0 0 3px rgba(13, 110, 253, 0.18)';
         }
 
         /** 锁定指定元素（微调/评论中，深色加粗） */
@@ -1013,8 +1121,8 @@
                 if (!box) {
                     box = el('div', {
                         position: 'absolute',
-                        border: '2px solid #adb5bd',
-                        background: 'rgba(173, 181, 189, 0.12)',
+                        border: '2px solid #6c757d',
+                        background: 'rgba(108, 117, 125, 0.10)',
                         pointerEvents: 'none',
                         zIndex: '2147483644', // 低于 hover/锁定高亮，不遮挡拾取视觉
                         transition: 'all 0.12s ease-in-out'
@@ -1023,7 +1131,7 @@
                         position: 'absolute',
                         top: '-11px',
                         left: '-2px',
-                        background: '#495057',
+                        background: '#6c757d',
                         color: '#f8f9fa',
                         font: '600 10px/1 Consolas, monospace',
                         padding: '2px 5px',
@@ -1039,7 +1147,9 @@
                 box.style.height = it.height + 'px';
                 box.style.display = 'block';
                 box.firstChild.textContent = String(it.badge);
-                box.style.border = it.active ? '3px solid #495057' : '2px solid #adb5bd';
+                box.firstChild.style.background = it.active ? '#212529' : '#6c757d';
+                box.style.border = it.active ? '3px solid #212529' : '2px solid #6c757d';
+                box.style.boxShadow = it.active ? '0 0 0 4px rgba(33, 37, 41, 0.2)' : 'none';
             }
         }
     }
@@ -1114,14 +1224,15 @@
             this.node = el('div', {
                 position: 'fixed',
                 width: '640px',
+                maxWidth: 'calc(100vw - 16px)',
                 maxHeight: '85vh',
-                overflowY: 'auto',
                 background: THEME.bgSoft,
                 border: `1px solid ${THEME.line}`,
-                borderRadius: '8px',
-                padding: '14px',
+                borderRadius: '10px',
+                padding: '0',
+                flexDirection: 'column',
                 zIndex: '2147483647',
-                boxShadow: '0 8px 32px rgba(0, 0, 0, 0.18)',
+                boxShadow: '0 12px 40px rgba(0, 0, 0, 0.16), 0 2px 8px rgba(0, 0, 0, 0.08)',
                 fontFamily: "'Segoe UI', system-ui, -apple-system, sans-serif",
                 fontSize: '13px',
                 color: THEME.ink,
@@ -1131,56 +1242,54 @@
             });
             this.node.classList.add('dcp-surface');
             this.node.innerHTML = `
-                <div id="dcp-drag-handle" style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; cursor: move;" title="按住拖动浮层">
-                    <div style="font-weight: 600; font-size: 14px;">评论元素 <span id="dcp-hd-tag" style="color: ${THEME.body}; font-family: Consolas, monospace; font-size: 12px;"></span></div>
-                    <button data-act="close" style="border: none; background: transparent; cursor: pointer; font-size: 16px; color: ${THEME.muted}; padding: 2px 6px;" title="关闭 (ESC)">×</button>
+                <div id="dcp-dlg-head" style="flex: none; padding: 12px 16px 10px; border-bottom: 1px solid ${THEME.lineSoft};">
+                <div id="dcp-drag-handle" style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; cursor: move;" title="按住拖动">
+                    <div style="font-weight: 600; font-size: 14px;">评论元素 <span id="dcp-hd-tag" style="color: ${THEME.muted}; font-family: Consolas, monospace; font-size: 12px; font-weight: 400;"></span></div>
+                    <button data-act="close" style="border: none; background: transparent; cursor: pointer; font-size: 18px; line-height: 1; color: ${THEME.faint}; padding: 2px 8px; border-radius: 6px;" title="关闭 (ESC)">×</button>
                 </div>
-                <div id="dcp-crumb" style="display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin-bottom: 6px; font-size: 11px; font-family: Consolas, monospace;"></div>
-                <div style="display: flex; gap: 6px; margin-bottom: 4px;">
-                    <button data-act="navparent" style="flex: 1; padding: 5px 0; border: 1px solid ${THEME.line}; border-radius: 6px; cursor: pointer; background: #ffffff; font-size: 12px; color: ${THEME.ink};" title="选择父级元素 (快捷键 W)">↑ 父级 <span style="color: ${THEME.faint};">W</span></button>
-                    <button data-act="chips-child" id="dcp-btn-child" style="flex: 1; padding: 5px 0; border: 1px solid ${THEME.line}; border-radius: 6px; cursor: pointer; background: #ffffff; font-size: 12px; color: ${THEME.ink};" title="展开子级选择 (快捷键 S)">▾ 子级 <span style="color: ${THEME.faint};">S</span></button>
-                    <button data-act="navprev" style="flex: 1; padding: 5px 0; border: 1px solid ${THEME.line}; border-radius: 6px; cursor: pointer; background: #ffffff; font-size: 12px; color: ${THEME.ink};" title="上一个兄弟 (快捷键 A)">◀ 兄 <span style="color: ${THEME.faint};">A</span></button>
-                    <button data-act="navnext" style="flex: 1; padding: 5px 0; border: 1px solid ${THEME.line}; border-radius: 6px; cursor: pointer; background: #ffffff; font-size: 12px; color: ${THEME.ink};" title="下一个兄弟 (快捷键 D)">兄 ▶ <span style="color: ${THEME.faint};">D</span></button>
+                <div id="dcp-crumb" style="display: flex; flex-wrap: wrap; align-items: center; gap: 3px; margin-bottom: 8px; font-size: 11px; font-family: Consolas, monospace;"></div>
+                <div style="display: flex; gap: 6px;">
+                    <button data-act="navparent" style="flex: 1; padding: 6px 0; border: 1px solid ${THEME.line}; border-radius: 6px; cursor: pointer; background: #ffffff; font-size: 12px; color: ${THEME.ink};" title="父级 (W)">↑ 父级 <span style="color: ${THEME.faint};">W</span></button>
+                    <button data-act="chips-child" id="dcp-btn-child" style="flex: 1; padding: 6px 0; border: 1px solid ${THEME.line}; border-radius: 6px; cursor: pointer; background: #ffffff; font-size: 12px; color: ${THEME.ink};" title="子级 (S)">▾ 子级 <span style="color: ${THEME.faint};">S</span></button>
+                    <button data-act="navprev" style="flex: 1; padding: 6px 0; border: 1px solid ${THEME.line}; border-radius: 6px; cursor: pointer; background: #ffffff; font-size: 12px; color: ${THEME.ink};" title="上一个兄弟 (A)">◀ 上兄 <span style="color: ${THEME.faint};">A</span></button>
+                    <button data-act="navnext" style="flex: 1; padding: 6px 0; border: 1px solid ${THEME.line}; border-radius: 6px; cursor: pointer; background: #ffffff; font-size: 12px; color: ${THEME.ink};" title="下一个兄弟 (D)">下兄 ▶ <span style="color: ${THEME.faint};">D</span></button>
                 </div>
-                <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 3px; font-size: 10px; color: ${THEME.faint}; margin-bottom: 6px;">
-                    <span class="dcp-kbd">W</span><span>父</span><span style="color: ${THEME.line};">·</span>
-                    <span class="dcp-kbd">S</span><span>子</span><span style="color: ${THEME.line};">·</span>
-                    <span class="dcp-kbd">A</span><span>上兄</span><span style="color: ${THEME.line};">·</span>
-                    <span class="dcp-kbd">D</span><span>下兄</span><span style="color: ${THEME.line};">·</span>
-                    <span class="dcp-kbd">N</span><span>添加区域</span>
-                    <span>（打字时不触发；Alt+方向 同效）</span>
+                <div id="dcp-chiplabel" style="display: none; font-size: 11px; color: ${THEME.muted}; margin: 8px 0 4px;"></div>
+                <div id="dcp-chipbar" style="display: none; flex-wrap: wrap; gap: 4px; max-height: 88px; overflow-y: auto; padding: 4px; background: ${THEME.bgSofter}; border-radius: 6px;"></div>
                 </div>
-                <div id="dcp-chiplabel" style="display: none; font-size: 11px; color: ${THEME.muted}; margin-bottom: 4px;"></div>
-                <div id="dcp-chipbar" style="display: none; flex-wrap: wrap; gap: 4px; max-height: 88px; overflow-y: auto; padding: 4px; background: ${THEME.bgSofter}; border-radius: 6px; margin-bottom: 6px;"></div>
-                <div style="display: grid; grid-template-columns: 132px 1.05fr 1fr; gap: 12px; margin-bottom: 8px;">
+                <div id="dcp-dlg-body" style="flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 10px 16px;">
+                <div class="dcp-grid" style="display: grid; grid-template-columns: 132px 1.05fr 1fr; gap: 12px;">
                     <div id="dcp-sidebar" style="min-width: 0; border-right: 1px solid ${THEME.lineSoft}; padding-right: 12px;">
-                        <div style="font-size: 11px; color: ${THEME.muted}; margin-bottom: 4px;">选中区域 <span id="dcp-region-count">0</span></div>
+                        <div style="font-size: 11px; color: ${THEME.muted}; font-weight: 600; margin-bottom: 6px;">选中区域 <span id="dcp-region-count">0</span></div>
                         <div id="dcp-region-list" style="max-height: 218px; overflow-y: auto;"></div>
-                        <button data-act="addregion" style="width: 100%; margin-top: 6px; padding: 6px 0; border: 1px dashed ${THEME.muted}; border-radius: 6px; cursor: pointer; background: #ffffff; font-size: 11px; color: ${THEME.body};" title="最小化浮层，继续单击页面元素加入批量（快捷键 N / Esc 返回）">＋ 添加区域</button>
+                        <button data-act="addregion" style="width: 100%; margin-top: 6px; padding: 6px 0; border: 1px dashed ${THEME.muted}; border-radius: 6px; cursor: pointer; background: #ffffff; font-size: 11px; color: ${THEME.body};" title="点选页面元素加入批量 (N)">＋ 添加区域</button>
                     </div>
                     <div>
                         <div style="display: flex; gap: 8px; margin-bottom: 8px;">
-                            <button data-act="verdict" data-value="like" class="dcp-verdict" style="flex: 1; padding: 8px 0; border: 1px solid ${THEME.line}; border-radius: 6px; cursor: pointer; background: ${THEME.bgSoft}; color: ${THEME.ink}; font-size: 13px;">点赞</button>
-                            <button data-act="verdict" data-value="dislike" class="dcp-verdict" style="flex: 1; padding: 8px 0; border: 1px solid ${THEME.line}; border-radius: 6px; cursor: pointer; background: ${THEME.bgSoft}; color: ${THEME.ink}; font-size: 13px;">点踩</button>
+                            <button data-act="verdict" data-value="like" class="dcp-verdict" style="flex: 1; padding: 8px 0; border: 1px solid ${THEME.line}; border-radius: 6px; cursor: pointer; background: ${THEME.bgSoft}; color: ${THEME.ink}; font-size: 13px;">👍 点赞</button>
+                            <button data-act="verdict" data-value="dislike" class="dcp-verdict" style="flex: 1; padding: 8px 0; border: 1px solid ${THEME.line}; border-radius: 6px; cursor: pointer; background: ${THEME.bgSoft}; color: ${THEME.ink}; font-size: 13px;">👎 点踩</button>
                         </div>
                         <div style="display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px;">
                             ${QUICK_TEMPLATES.map(t => `<button data-act="template" data-value="${t}" style="padding: 4px 10px; border: 1px solid ${THEME.line}; border-radius: 12px; cursor: pointer; background: #ffffff; font-size: 12px; color: ${THEME.body};">${t}</button>`).join('')}
                         </div>
-                        <textarea id="dcp-comment-input" placeholder="补充评论（可留空），如：这个按钮点击无响应…" style="width: 100%; box-sizing: border-box; height: 96px; padding: 8px 10px; border: 1px solid ${THEME.line}; border-radius: 6px; font-size: 13px; font-family: inherit; resize: vertical; outline: none; background: #ffffff; color: ${THEME.ink};"></textarea>
-                        <div id="dcp-hint" style="font-size: 11px; color: ${THEME.muted}; font-style: italic; margin-top: 4px; display: none;">请先选择评价或填写评论</div>
+                        <textarea id="dcp-comment-input" placeholder="补充评论（可留空）…" style="width: 100%; box-sizing: border-box; height: 96px; padding: 8px 10px; border: 1px solid ${THEME.line}; border-radius: 6px; font-size: 13px; font-family: inherit; resize: vertical; outline: none; background: #ffffff; color: ${THEME.ink};"></textarea>
+                        <div id="dcp-hint" style="font-size: 11px; color: #dc3545; margin-top: 4px; display: none;">请先选择评价或填写评论</div>
                     </div>
                     <div style="min-width: 0;">
-                        <div style="font-size: 11px; color: ${THEME.muted}; margin-bottom: 3px;">CSS 选择器</div>
-                        <div id="dcp-css" style="font-size: 11px; color: ${THEME.body}; font-family: Consolas, monospace; background: ${THEME.bgSofter}; border-radius: 4px; padding: 6px 8px; word-break: break-all;"></div>
-                        <div style="font-size: 11px; color: ${THEME.muted}; margin: 8px 0 3px;">计算样式（免开 devtools）</div>
-                        <pre id="dcp-styles-pre" style="margin: 0; max-height: 218px; overflow: auto; font-size: 11px; font-family: Consolas, monospace; color: ${THEME.body}; background: #ffffff; border: 1px solid ${THEME.lineSoft}; border-radius: 4px; padding: 6px 8px; white-space: pre-wrap; word-break: break-all;"></pre>
+                        <div style="font-size: 11px; color: ${THEME.muted}; font-weight: 600; margin-bottom: 4px;">CSS 选择器</div>
+                        <div id="dcp-css" data-act="copy-css" title="点击复制" style="font-size: 11px; color: ${THEME.body}; font-family: Consolas, monospace; background: ${THEME.bgSofter}; border-radius: 4px; padding: 6px 8px; word-break: break-all; cursor: pointer;"></div>
+                        <div style="font-size: 11px; color: ${THEME.muted}; font-weight: 600; margin: 10px 0 4px;">计算样式</div>
+                        <div id="dcp-styles" style="max-height: 218px; overflow: auto; font-size: 11px; font-family: Consolas, monospace; color: ${THEME.body}; background: #ffffff; border: 1px solid ${THEME.lineSoft}; border-radius: 4px; padding: 4px 8px;"></div>
                     </div>
                 </div>
-                <button data-act="submit" id="dcp-submit-main" class="dcp-dark" style="width: 100%; padding: 10px 0; margin-bottom: 6px; border: 1px solid ${THEME.ink}; border-radius: 6px; cursor: pointer; background: ${THEME.ink}; color: #f8f9fa; font-size: 14px; font-weight: 500;">构建提示词并复制</button>
-                <button data-act="submit-single" id="dcp-submit-single" style="display: none; width: 100%; padding: 6px 0; margin-bottom: 6px; border: 1px solid ${THEME.line}; border-radius: 6px; cursor: pointer; background: #ffffff; color: ${THEME.body}; font-size: 12px;" title="跳过批量，只复制当前元素的提示词">仅复制当前元素的提示词</button>
-                <div style="display: flex; gap: 6px; margin-bottom: 6px;">
-                    <button data-act="addlist" style="flex: 1; padding: 8px 0; border: 1px solid ${THEME.ink}; border-radius: 6px; cursor: pointer; background: #ffffff; color: ${THEME.ink}; font-size: 12px;" title="当前区域已自动记录（编辑实时保存），关闭浮层继续选下一个（N）">✓ 完成，选下一个</button>
+                </div>
+                <div id="dcp-dlg-foot" style="flex: none; padding: 10px 16px 14px; border-top: 1px solid ${THEME.lineSoft};">
+                <button data-act="submit" id="dcp-submit-main" class="dcp-dark" style="width: 100%; padding: 10px 0; margin-bottom: 8px; border: 1px solid ${THEME.ink}; border-radius: 8px; cursor: pointer; background: ${THEME.ink}; color: #f8f9fa; font-size: 14px; font-weight: 600;">构建提示词并复制</button>
+                <button data-act="submit-single" id="dcp-submit-single" style="display: none; width: 100%; padding: 6px 0; margin-bottom: 8px; border: 1px solid ${THEME.line}; border-radius: 6px; cursor: pointer; background: #ffffff; color: ${THEME.body}; font-size: 12px;">仅复制当前元素的提示词</button>
+                <div style="display: flex; gap: 6px;">
+                    <button data-act="addlist" style="flex: 1; padding: 8px 0; border: 1px solid ${THEME.ink}; border-radius: 6px; cursor: pointer; background: #ffffff; color: ${THEME.ink}; font-size: 12px; font-weight: 600;" title="关闭浮层，继续选择下一个元素 (N)">✓ 完成，选下一个</button>
                     <button data-act="open-panel" style="flex: 1; padding: 8px 0; border: 1px solid ${THEME.line}; border-radius: 6px; cursor: pointer; background: #ffffff; color: ${THEME.body}; font-size: 12px;">打开评论区</button>
+                </div>
                 </div>
             `;
             // 委托（挂在持久元素上，innerHTML 更新不影响）；按 data-act 查动作表分发
@@ -1225,7 +1334,7 @@
 
         /** 打开浮层：显示 → 刷新动态节点 → 预填评价/评论 → 视口内定位 → 聚焦输入框 */
         openAt(x, y, { comment, verdict, data }) {
-            this.node.style.display = '';
+            this.node.style.display = 'flex';
             this.update(data);
             this.paintVerdict(verdict || '');
             this.setComment(comment || '');
@@ -1236,7 +1345,7 @@
         }
 
         /** 恢复显示（连选 Esc 返回：不重渲染，保留编辑现场） */
-        show() { this.node.style.display = ''; }
+        show() { this.node.style.display = 'flex'; }
         hide() { this.node.style.display = 'none'; }
 
         /**
@@ -1244,8 +1353,8 @@
          * data = {
          *   tag, cssText,
          *   crumbs: [{ idx, label, current, sibText } | { fold: true, title }],
-         *   childCount, stylesText,
-         *   sidebar: { count, items: [{ uid, idx, label, active, stale, dist }] },
+         *   childCount, styles,
+         *   sidebar: { count, items: [{ uid, idx, label, active, stale, dist, badge, comment1st }] },
          *   storeSize
          * }
          * 不触碰评论输入框与评价按钮（微调刷新保留编辑现场）。
@@ -1261,20 +1370,19 @@
                 crumbBox.innerHTML = data.crumbs.map((c, pos) => {
                     const sep = pos < data.crumbs.length - 1 ? `<span style="color: ${THEME.faint};">▸</span>` : '';
                     if (c.fold) {
-                        return `<span style="color: ${THEME.faint}; padding: 0 2px;" title="${escapeHtml(c.title)}">…</span>${sep}`;
+                        return `<span style="color: ${THEME.faint}; padding: 0 4px;" title="${escapeHtml(c.title)}">…</span>${sep}`;
                     }
                     const style = c.current
-                        ? `border: none; background: transparent; padding: 1px 2px; cursor: default; font-size: 11px; font-family: Consolas, monospace; color: ${THEME.ink}; font-weight: 600;`
-                        : `border: none; background: transparent; padding: 1px 2px; cursor: pointer; font-size: 11px; font-family: Consolas, monospace; color: ${THEME.body}; text-decoration: underline;`;
+                        ? `border: 1px solid transparent; background: transparent; padding: 1px 6px; cursor: default; font-size: 11px; font-family: Consolas, monospace; color: ${THEME.ink}; font-weight: 600; border-radius: 4px;`
+                        : `border: 1px solid ${THEME.lineSoft}; background: #ffffff; padding: 1px 6px; cursor: pointer; font-size: 11px; font-family: Consolas, monospace; color: ${THEME.body}; border-radius: 4px;`;
                     return `<button data-act="crumb" data-idx="${c.idx}" ${c.current ? 'disabled' : ''} style="${style}" title="跳转到该祖先">${escapeHtml(truncate(c.label, 22))}${c.current ? ` <span style="color: ${THEME.muted}; font-weight: 400;">${c.sibText}</span>` : ''}</button>${sep}`;
                 }).join('');
             }
 
             const childBtn = this.node.querySelector('#dcp-btn-child');
-            if (childBtn) childBtn.textContent = `▾ 子级${data.childCount ? ' ' + data.childCount : ''}`;
+            if (childBtn) childBtn.innerHTML = `▾ 子级${data.childCount ? ' ' + data.childCount : ''} <span style="color: ${THEME.faint};">S</span>`;
 
-            const pre = this.node.querySelector('#dcp-styles-pre');
-            if (pre) pre.textContent = data.stylesText;
+            this.renderStyles(data.styles);
 
             const submitMain = this.node.querySelector('#dcp-submit-main');
             const submitSingle = this.node.querySelector('#dcp-submit-single');
@@ -1291,6 +1399,32 @@
             this.renderSidebar(data.sidebar);
         }
 
+        /** 计算样式区：分组可折叠（details）+ 颜色色块 + 单条点击复制 */
+        renderStyles(styles) {
+            const box = this.node.querySelector('#dcp-styles');
+            if (!box) return;
+            const groups = Object.entries(styles || {});
+            if (!groups.length) {
+                box.textContent = '—';
+                return;
+            }
+            box.innerHTML = groups.map(([group, props]) => `
+                <details open>
+                    <summary style="font-size: 11px; font-weight: 600; color: ${THEME.muted}; cursor: pointer; padding: 2px 0;">${escapeHtml(group)}</summary>
+                    ${Object.entries(props).map(([k, v]) => this._styleRow(k, v)).join('')}
+                </details>`).join('');
+        }
+
+        _styleRow(k, v) {
+            // 无色块的行也占 10px 占位，保证属性名与值两列对齐
+            const swatch = COLOR_KEYS.has(k) && CSS_COLOR_RE.test(v)
+                ? `<span style="flex: none; width: 10px; height: 10px; border-radius: 2px; border: 1px solid ${THEME.line}; background: ${escapeHtml(v)};"></span>`
+                : '<span style="flex: none; width: 10px;"></span>';
+            return `<div data-act="copy-style" data-k="${escapeHtml(k)}" data-v="${escapeHtml(v)}" title="点击复制 ${escapeHtml(k)}: ${escapeHtml(v)}" style="display: flex; align-items: baseline; gap: 4px; padding: 1px 4px; border-radius: 3px; cursor: pointer;">
+                ${swatch}<span style="flex: none; width: 100px; color: ${THEME.muted};">${escapeHtml(k)}</span><span style="word-break: break-all;">${escapeHtml(v)}</span>
+            </div>`;
+        }
+
         /** 评价按钮视觉态（打开预填 / 切换时复用） */
         paintVerdict(verdict) {
             this.node.querySelectorAll('[data-act="verdict"]').forEach(b => {
@@ -1302,20 +1436,21 @@
             });
         }
 
-        /** 侧栏列表：items = [{ uid, idx, label, active, stale, dist }] */
+        /** 侧栏列表：items = [{ uid, idx, label, active, stale, dist, badge, comment1st }] */
         renderSidebar(sidebar) {
             const listEl = this.node.querySelector('#dcp-region-list');
             if (!listEl) return;
             const countEl = this.node.querySelector('#dcp-region-count');
             if (countEl) countEl.textContent = String(sidebar.count);
             if (!sidebar.items.length) {
-                listEl.innerHTML = `<div style="font-size: 10px; color: ${THEME.faint}; padding: 2px 0; line-height: 1.4;">暂无区域。点下方「＋ 添加区域」连选，或 ⇧+单击页面元素。</div>`;
+                listEl.innerHTML = `<div style="font-size: 10px; color: ${THEME.faint}; padding: 4px 2px; line-height: 1.5;">暂无区域 · 按 N 或 ⇧单击添加</div>`;
                 return;
             }
             const frag = sidebar.items.map((it) => `
-                <div data-act="region" data-uid="${it.uid}" style="display: flex; align-items: flex-start; gap: 4px; border: 1px solid ${it.active ? THEME.ink : THEME.lineSoft}; background: ${it.active ? THEME.bgSofter : '#ffffff'}; border-radius: 6px; padding: 4px 4px 4px 6px; margin-bottom: 4px; cursor: ${it.stale ? 'default' : 'pointer'}; ${it.stale ? 'opacity: 0.55;' : ''}" title="点击切回该区域继续评论">
+                <div data-act="region" data-uid="${it.uid}" style="display: flex; align-items: flex-start; gap: 4px; border: 1px solid ${it.active ? THEME.ink : THEME.lineSoft}; background: ${it.active ? THEME.bgSofter : '#ffffff'}; border-radius: 6px; padding: 4px 4px 4px 6px; margin-bottom: 4px; cursor: ${it.stale ? 'default' : 'pointer'}; ${it.stale ? 'opacity: 0.55;' : ''}" title="切回该区域">
                     <div style="flex: 1; min-width: 0;">
-                        <div style="font-size: 11px; ${it.active ? 'font-weight: 600;' : ''} color: ${THEME.ink}; font-family: Consolas, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${it.idx}. ${escapeHtml(truncate(it.label, 16))}${it.stale ? '（失效）' : ''}</div>
+                        <div style="font-size: 11px; ${it.active ? 'font-weight: 600;' : ''} color: ${THEME.ink}; font-family: Consolas, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${it.idx}. ${escapeHtml(truncate(it.label, 16))}${it.badge ? ` ${it.badge}` : ''}${it.stale ? '（失效）' : ''}</div>
+                        ${it.comment1st ? `<div style="font-size: 10px; color: ${THEME.body}; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${escapeHtml(truncate(it.comment1st, 18))}</div>` : ''}
                         ${it.dist ? `<div style="font-size: 10px; color: ${THEME.muted}; font-family: Consolas, monospace; white-space: nowrap;">${it.dist}</div>` : ''}
                     </div>
                     <button data-act="region-del" data-uid="${it.uid}" style="border: none; background: transparent; color: ${THEME.faint}; cursor: pointer; font-size: 11px; padding: 1px 2px; line-height: 1;" title="移除该区域">✕</button>
@@ -1330,7 +1465,7 @@
             bar.innerHTML = chips.map((c, i) => `
                 <button data-act="chip" data-idx="${i}" style="padding: 3px 8px; border: 1px solid ${THEME.line}; border-radius: 10px; cursor: pointer; background: #ffffff; font-size: 11px; color: ${c.hidden ? THEME.faint : THEME.body}; font-family: Consolas, monospace; white-space: nowrap;${c.hidden ? ' text-decoration: line-through;' : ''}">${escapeHtml(truncate(c.label, 18))}</button>`).join('');
             bar.style.display = 'flex';
-            const label = mode === 'child' ? `子级（${chips.length}，hover 预览 / 点击确认）` : `兄弟级（${chips.length}）`;
+            const label = mode === 'child' ? `子级（${chips.length}）` : `兄弟（${chips.length}）`;
             bar.previousElementSibling.textContent = label;
             bar.previousElementSibling.style.display = 'block';
         }
@@ -1354,7 +1489,7 @@
     // === 视图：Dock（批量入口圆片）===
     // =========================================================
 
-    /** 右下角圆片，≥1 条才出现（无常驻面板哲学的延续） */
+    /** 右下角圆片，≥1 条才出现（无常驻面板哲学的延续）；可拖动并按站点记住位置 */
     class DockView extends View {
         build() {
             this.node = el('button', {
@@ -1365,7 +1500,7 @@
                 padding: '10px 16px',
                 border: `1px solid ${THEME.ink}`,
                 borderRadius: '20px',
-                cursor: 'pointer',
+                cursor: 'grab',
                 background: THEME.ink,
                 color: '#f8f9fa',
                 fontSize: '13px',
@@ -1375,8 +1510,72 @@
                 boxShadow: '0 4px 16px rgba(0, 0, 0, 0.2)',
                 display: 'none'
             }, '批量 · 0');
-            this.node.addEventListener('click', () => this.callbacks.toggle());
+            this.node.title = '点击展开/收起 · 拖动调整位置';
+            this._suppressClick = false;
+            this.node.addEventListener('click', () => {
+                if (this._suppressClick) { this._suppressClick = false; return; }
+                this.callbacks.toggle();
+            });
+            this._bindDrag();
+            this._restorePos();
             return this.node;
+        }
+
+        /** 拖动改位置：位移 <4px 视为点击（展开/收起面板），拖完记住位置 */
+        _bindDrag() {
+            let startX = 0, startY = 0, offX = 0, offY = 0, moved = false;
+            const onMove = (ev) => {
+                if (!moved && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 4) return;
+                moved = true;
+                this.node.style.cursor = 'grabbing';
+                this.node.style.left = clamp(ev.clientX - offX, 4, window.innerWidth - 80) + 'px';
+                this.node.style.top = clamp(ev.clientY - offY, 4, window.innerHeight - 40) + 'px';
+            };
+            const onUp = () => {
+                document.removeEventListener('mousemove', onMove, true);
+                document.removeEventListener('mouseup', onUp, true);
+                this.node.style.cursor = 'grab';
+                if (!moved) return;
+                this._suppressClick = true; // 拖完那一下 click 不触发展开
+                setTimeout(() => { this._suppressClick = false; }, 0); // click 紧随 mouseup 同步派发，之后清标志
+                this._savePos();
+            };
+            this.node.addEventListener('mousedown', (e) => {
+                if (e.button !== 0) return;
+                e.preventDefault();
+                const r = this.node.getBoundingClientRect();
+                startX = e.clientX; startY = e.clientY;
+                offX = e.clientX - r.left; offY = e.clientY - r.top;
+                moved = false;
+                this.node.style.right = 'auto';
+                this.node.style.bottom = 'auto';
+                this.node.style.left = r.left + 'px';
+                this.node.style.top = r.top + 'px';
+                document.addEventListener('mousemove', onMove, true);
+                document.addEventListener('mouseup', onUp, true);
+            });
+        }
+
+        _savePos() {
+            try {
+                localStorage.setItem(DOCK_POS_KEY, JSON.stringify({
+                    left: parseFloat(this.node.style.left),
+                    top: parseFloat(this.node.style.top)
+                }));
+            } catch (err) { /* 存储被禁用时仅本次会话生效 */ }
+        }
+
+        _restorePos() {
+            try {
+                const raw = localStorage.getItem(DOCK_POS_KEY);
+                if (!raw) return;
+                const pos = JSON.parse(raw);
+                if (!pos || !Number.isFinite(pos.left) || !Number.isFinite(pos.top)) return;
+                this.node.style.right = 'auto';
+                this.node.style.bottom = 'auto';
+                this.node.style.left = clamp(pos.left, 4, window.innerWidth - 80) + 'px';
+                this.node.style.top = clamp(pos.top, 4, window.innerHeight - 40) + 'px';
+            } catch (err) { /* 读不到就用默认右下角 */ }
         }
 
         update({ n, panelOpen }) {
@@ -1401,14 +1600,15 @@
                 right: '20px',
                 bottom: '64px',
                 width: '420px',
+                maxWidth: 'calc(100vw - 32px)',
                 maxHeight: '70vh',
                 overflowY: 'auto',
                 background: THEME.bgSoft,
                 border: `1px solid ${THEME.line}`,
-                borderRadius: '8px',
+                borderRadius: '10px',
                 padding: '12px',
                 zIndex: '2147483647',
-                boxShadow: '0 8px 32px rgba(0, 0, 0, 0.18)',
+                boxShadow: '0 12px 40px rgba(0, 0, 0, 0.16), 0 2px 8px rgba(0, 0, 0, 0.08)',
                 fontFamily: "'Segoe UI', system-ui, -apple-system, sans-serif",
                 fontSize: '13px',
                 color: THEME.ink,
@@ -1445,6 +1645,20 @@
             return this.node;
         }
 
+        /** 贴着 dock 展开：dock 在下半屏则面板在其上方，否则在下方；视口内钳位 */
+        placeNear(dock) {
+            if (!dock) return;
+            const d = dock.getBoundingClientRect();
+            const w = this.node.offsetWidth;
+            const h = this.node.offsetHeight;
+            if (!w || !h) return; // 面板未显示
+            this.node.style.right = 'auto';
+            this.node.style.bottom = 'auto';
+            this.node.style.left = clamp(d.right - w, 8, window.innerWidth - w - 8) + 'px';
+            const above = d.top > window.innerHeight / 2;
+            this.node.style.top = clamp(above ? d.top - h - 8 : d.bottom + 8, 8, Math.max(8, window.innerHeight - h - 8)) + 'px';
+        }
+
         /**
          * update(data) = {
          *   n,
@@ -1456,20 +1670,20 @@
          */
         update(data) {
             const head = `
-                <div id="dcp-panel-head" style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; cursor: move;" title="按住拖动面板">
+                <div id="dcp-panel-head" style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; cursor: move;" title="按住拖动">
                     <div style="font-weight: 600; font-size: 14px;">批量评论 · ${data.n} 个元素</div>
-                    <button data-act="panel-close" style="border: none; background: transparent; cursor: pointer; font-size: 16px; color: ${THEME.muted}; padding: 2px 6px;">—</button>
+                    <button data-act="panel-close" style="border: none; background: transparent; cursor: pointer; font-size: 16px; line-height: 1; color: ${THEME.muted}; padding: 2px 8px; border-radius: 6px;" title="收起">—</button>
                 </div>`;
 
             if (data.n === 0) {
-                this.node.innerHTML = head + `<div style="color: ${THEME.muted}; font-size: 12px; padding: 12px 0;">批量列表为空。单击元素评论后「✓ 完成，选下一个」会自动记录，或 ⇧+单击快速加入。</div>`;
+                this.node.innerHTML = head + `<div style="color: ${THEME.muted}; font-size: 12px; padding: 16px 4px; text-align: center;">列表为空 · ⇧单击元素快速加入</div>`;
                 return;
             }
 
             const toolbar = data.n >= 2 ? `
                 <div style="display: flex; gap: 6px; margin-bottom: 8px; align-items: center;">
-                    <button data-act="pairmode" style="padding: 5px 10px; border: 1px solid ${data.pairMode ? THEME.ink : THEME.line}; border-radius: 6px; cursor: pointer; background: ${data.pairMode ? THEME.ink : '#ffffff'}; color: ${data.pairMode ? '#f8f9fa' : THEME.ink}; font-size: 12px;">间距详情：点选两行</button>
-                    ${data.pairMode ? `<span style="font-size: 11px; color: ${THEME.muted};">已选 ${data.pairSelCount}/2</span>` : `<span style="font-size: 11px; color: ${THEME.muted};">相邻距离已自动显示在行间</span>`}
+                    <button data-act="pairmode" style="padding: 5px 10px; border: 1px solid ${data.pairMode ? THEME.ink : THEME.line}; border-radius: 6px; cursor: pointer; background: ${data.pairMode ? THEME.ink : '#ffffff'}; color: ${data.pairMode ? '#f8f9fa' : THEME.ink}; font-size: 12px;">间距详情</button>
+                    ${data.pairMode ? `<span style="font-size: 11px; color: ${THEME.muted};">点选两行 · 已选 ${data.pairSelCount}/2</span>` : ''}
                 </div>` : '';
 
             const fragments = [];
@@ -1490,10 +1704,10 @@
                                 ${row.stale ? '<span style="color: #dc3545; font-size: 11px;">（已失效）</span>' : ''}
                             </div>
                             <div style="font-size: 12px; color: ${THEME.body}; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${escapeHtml(row.comment1st) || `<span style="color: ${THEME.faint};">（未写评语）</span>`}</div>
-                            <div style="display: flex; gap: 6px; margin-top: 4px;">
-                                <button data-act="edit" data-uid="${row.uid}" style="padding: 2px 8px; border: 1px solid ${THEME.line}; border-radius: 4px; cursor: pointer; background: #ffffff; font-size: 11px; color: ${THEME.body};">${row.editing ? '收起' : '编辑'}</button>
-                                <button data-act="locate" data-uid="${row.uid}" style="padding: 2px 8px; border: 1px solid ${THEME.line}; border-radius: 4px; cursor: pointer; background: #ffffff; font-size: 11px; color: ${THEME.body};">定位</button>
-                                <button data-act="del" data-uid="${row.uid}" style="padding: 2px 8px; border: 1px solid ${THEME.line}; border-radius: 4px; cursor: pointer; background: #ffffff; font-size: 11px; color: ${THEME.body};">删除</button>
+                            <div class="dcp-row-actions${row.editing ? ' dcp-on' : ''}" style="display: flex; gap: 2px; margin-top: 4px;">
+                                <button data-act="edit" data-uid="${row.uid}" style="width: 24px; height: 22px; padding: 0; border: 1px solid transparent; border-radius: 4px; cursor: pointer; background: transparent; font-size: 12px; line-height: 1; color: ${row.editing ? THEME.ink : THEME.body};" title="${row.editing ? '收起' : '编辑'}">${row.editing ? '▴' : '✎'}</button>
+                                <button data-act="locate" data-uid="${row.uid}" style="width: 24px; height: 22px; padding: 0; border: 1px solid transparent; border-radius: 4px; cursor: pointer; background: transparent; font-size: 13px; line-height: 1; color: ${THEME.body};" title="定位">⌖</button>
+                                <button data-act="del" data-uid="${row.uid}" style="width: 24px; height: 22px; padding: 0; border: 1px solid transparent; border-radius: 4px; cursor: pointer; background: transparent; font-size: 11px; line-height: 1; color: ${THEME.faint};" title="删除">✕</button>
                             </div>
                             ${row.edit ? this._renderEditForm(row.uid, row.edit) : ''}
                         </div>
@@ -1510,8 +1724,8 @@
             }
 
             const footer = `
-                <div style="font-size: 11px; color: ${THEME.muted}; margin: 6px 0 8px;">预计聚合提示词 ~${data.estText} 字符（HTML 单元素上限 ${BATCH_HTML_LIMIT}）</div>
-                <button data-act="batch-submit" class="dcp-dark" style="width: 100%; padding: 10px 0; margin-bottom: 6px; border: 1px solid ${THEME.ink}; border-radius: 6px; cursor: pointer; background: ${THEME.ink}; color: #f8f9fa; font-size: 14px; font-weight: 500;">一键构建提示词并复制（${data.n} 个元素）</button>
+                <div style="font-size: 11px; color: ${THEME.muted}; margin: 6px 0 8px;">预计 ~${data.estText} 字符</div>
+                <button data-act="batch-submit" class="dcp-dark" style="width: 100%; padding: 10px 0; margin-bottom: 6px; border: 1px solid ${THEME.ink}; border-radius: 8px; cursor: pointer; background: ${THEME.ink}; color: #f8f9fa; font-size: 14px; font-weight: 600;">构建提示词并复制（${data.n} 个元素）</button>
                 <button data-act="batch-clear" style="width: 100%; padding: 7px 0; border: 1px solid ${THEME.line}; border-radius: 6px; cursor: pointer; background: #ffffff; color: ${THEME.body}; font-size: 12px;">清空批量</button>`;
 
             this.node.innerHTML = head + toolbar + rows + spacingHtml + footer;
@@ -1551,6 +1765,8 @@
             'navnext': () => app.navSibling(1),
             'chip': (btn) => app.selectFromChip(Number(btn.dataset.idx)),
             'verdict': (btn) => app.setVerdict(btn.dataset.value),
+            'copy-css': () => app.copyCss(),
+            'copy-style': (btn) => app.copyStyleProp(btn.dataset.k, btn.dataset.v),
             'submit': (btn) => app.submit(btn),
             'submit-single': (btn) => app.submitSingle(btn),
             'addlist': () => app.finishRegion(),
@@ -1606,7 +1822,7 @@
             cssText: snapshot.selectors.css,
             crumbs,
             childCount: selEl.children.length,
-            stylesText: snap.formatStyles(snapshot.styles),
+            styles: snapshot.styles,
             sidebar: buildSidebarData(entries, selEl),
             storeSize: entries.length
         };
@@ -1622,7 +1838,9 @@
                 label: (entry.el && entry.el.id) ? ('#' + entry.el.id) : entry.snapshot.tag,
                 active: entry.el === selEl,
                 stale: !entry.el || !entry.el.isConnected,
-                dist: i > 0 ? compactGap(entries[i - 1], entry) : ''
+                dist: i > 0 ? compactGap(entries[i - 1], entry) : '',
+                badge: entry.verdict === 'like' ? '👍' : entry.verdict === 'dislike' ? '👎' : '',
+                comment1st: (entry.comment || '').split('\n')[0]
             }))
         };
     }
@@ -1694,9 +1912,9 @@
                 overlay: this._mount(OverlayView),
                 regionBoxes: this._mount(RegionBoxView),
                 rulers: this._mount(RulersView),
-                toast: this._mount(ToastView),
                 dialog: this._mount(DialogView, dialogActionTable(this)),
                 dock: this._mount(DockView, { toggle: () => this.togglePanel() }),
+                toast: this._mount(ToastView), // 最后挂载：同 z-index 下盖在浮层/圆片之上
                 panel: null // 批量面板按需挂载
             };
 
@@ -1729,8 +1947,8 @@
             window.addEventListener('resize', this._onResize);
 
             this._setMode('picking');
-            console.log('[DomCommentPicker] 原型已启动：单击评论 · ⇧单击加入批量 · ESC 退出');
-            this.views.toast.show('评论拾取原型已启动：单击评论 · ⇧加入批量 · ESC 退出');
+            console.log('[DomCommentPicker] 已启动：单击评论 · ⇧单击加入批量 · ESC 退出');
+            this.views.toast.show('DOM 评论拾取已启动 · 单击评论 · ⇧加入批量 · ESC 退出');
 
             // 注册到统一停止协议（popup 函数执行页可远程开关）
             window.__funcScriptRegistry = window.__funcScriptRegistry || {};
@@ -1759,7 +1977,7 @@
             } else if (mode === 'adding') {
                 this.picker.start();
                 this.views.dialog.hide();
-                this.views.toast.showSticky(`选择新区域：单击元素加入并继续评论（已选 ${this.store.size} 个）· ESC 返回`);
+                this.views.toast.showSticky(`单击加入新区域（已选 ${this.store.size}）· ESC 返回`);
             }
         }
 
@@ -1906,6 +2124,22 @@
             this.closeDialog();
         }
 
+        /** 点击 CSS 选择器盒子直接复制（免手动选中拖选） */
+        copyCss() {
+            if (!this.selSnapshot) return;
+            gw.clipboard.copy(this.selSnapshot.selectors.css, {
+                onDone: () => this.views.toast.show('CSS 选择器已复制'),
+            });
+        }
+
+        /** 点击计算样式单行：复制 `属性: 值` */
+        copyStyleProp(k, v) {
+            if (!k) return;
+            gw.clipboard.copy(`${k}: ${v}`, {
+                onDone: () => this.views.toast.show(`已复制 ${k}: ${truncate(v, 40)}`),
+            });
+        }
+
         /** 「＋ 添加区域」/ N 键：进入连选态 */
         startAddRegion() {
             this._setMode('adding');
@@ -1934,7 +2168,7 @@
         locateEntry(uid) {
             const entry = this.store.get(uid);
             if (entry && entry.el && entry.el.isConnected) this._flashElement(entry.el);
-            else this.views.toast.show('元素已不在页面中（快照仍有效）');
+            else this.views.toast.show('元素已失效');
         }
 
         /** 面板：切换某条的评价 */
@@ -2111,7 +2345,7 @@
             const entry = this.store.get(uid);
             if (!entry) return;
             if (!entry.el || !entry.el.isConnected) {
-                this.views.toast.show('该区域元素已失效（快照仍会随批量提交）');
+                this.views.toast.show('该区域已失效（快照仍会提交）');
                 return;
             }
             this.selEl = entry.el;
@@ -2141,6 +2375,7 @@
             else {
                 this.views.panel = this._mount(PanelView, panelActionTable(this));
                 this.views.panel.update(this._panelData());
+                this.views.panel.placeNear(this.views.dock.node);
             }
             this.views.dock.update({ n: this.store.size, panelOpen: this.panelOpen });
         }
@@ -2317,7 +2552,7 @@
         coachToast() {
             if (!this.coached) {
                 this.coached = true;
-                this.views.toast.show('已加入批量评论。继续单击选元素，点右下角「批量」按钮统一提交');
+                this.views.toast.show('已加入批量 · 右下角「批量」统一提交');
             } else {
                 this.views.toast.show(`已加入批量 · 共 ${this.store.size} 项`);
             }
@@ -2340,7 +2575,7 @@
             this.selEl = null;
             this.selSnapshot = null;
             window.__domCommentPickerInstance = null;
-            console.log('[DomCommentPicker] 原型已退出');
+            console.log('[DomCommentPicker] 已退出');
         }
     }
 
